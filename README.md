@@ -1,1 +1,1 @@
-# Edge-LLM-Base-via-vLLM-on-NVIDIA-Jetson-Thor-
+# Edge LLM Base via vLLM on NVIDIA® Jetson Thor™
