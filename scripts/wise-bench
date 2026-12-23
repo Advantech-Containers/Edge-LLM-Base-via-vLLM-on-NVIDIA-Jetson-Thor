@@ -1,0 +1,16 @@
+#!/bin/sh
+# Launcher kept in the release bundle so ./wise-bench still works inside the
+# container. The bench itself is compiled into the weda-llm-base image at
+# /opt/wise-bench/bin/wise-bench (from WEDA-Container-Projects release/jp7-base/weda-llm-base/scripts/wise_bench_container.py,
+# by tools/wise-bench-build); no bench binary is committed to git.
+BIN=/opt/wise-bench/bin/wise-bench
+if [ ! -x "$BIN" ]; then
+    echo "wise-bench: $BIN not found. Run this inside the container, on a weda-llm-base image that ships it:" >&2
+    echo "  bash build.sh --test" >&2
+    exit 127
+fi
+# The bench runs from /opt/wise-bench, so it is told where its bundle is
+# (test_logs/ and the other bundle files); a value set by the caller wins.
+WISE_BENCH_BUNDLE_DIR="${WISE_BENCH_BUNDLE_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)}"
+export WISE_BENCH_BUNDLE_DIR
+exec "$BIN" "$@"

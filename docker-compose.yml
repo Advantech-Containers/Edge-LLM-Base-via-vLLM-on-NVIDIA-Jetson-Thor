@@ -1,0 +1,81 @@
+# ==============================================================================
+# WEDA-LLM-BASE Pipeline — Docker Compose
+# ==============================================================================
+name: weda-llm-base
+
+services:
+  weda-llm-base:
+    image: ${LLM_IMAGE}
+    container_name: ${LLM_CONTAINER_NAME:-weda-edge-llm}
+    #uncomment to use the local image only
+    #pull_policy: never
+    restart: "no"
+    runtime: nvidia
+    privileged: true
+    # /dev/nvmap is for the video group. The runtime gives it to the server only, so without
+    # this a `docker exec` (./build.sh --shell) as the image's non-root user finds no GPU.
+    group_add: [ "video" ]
+    ipc: host
+    network_mode: host
+    entrypoint: [ "/wise-edge/weda-llm-base/entrypoint.sh" ]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu, utility, compute, video, display ]
+    environment:
+      # ── Model Configuration ──────────────────────────────────────────────────
+      - LLM_PORT=${LLM_PORT:-9000}
+      # ── HuggingFace ──────────────────────────────────────────────────────────
+      - HF_TOKEN=${HF_TOKEN}
+      - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
+      - VLLM_NO_USAGE_STATS=1
+      - DO_NOT_TRACK=1
+      - TIKTOKEN_CACHE_DIR=/models/moe-configs/tiktoken
+      - TIKTOKEN_RS_CACHE_DIR=/models/moe-configs/tiktoken
+      # torch.compile cache, kept on the host so a restart reuses the compiled graph.
+      - VLLM_CACHE_ROOT=/models/vllm-cache
+    volumes:
+      # ── Host timezone ────────────────────────────────────────────────────────
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+      # ── Device Access ────────────────────────────────────────────────────────
+      - /dev:/dev:rw
+      # ── Source ───────────────────────────────────────────────────────────────
+      - ./config:/wise-edge/weda-llm-base/config:ro
+      - ./scripts:/wise-edge/weda-llm-base/scripts:ro
+      - ./entrypoint.sh:/wise-edge/weda-llm-base/entrypoint.sh:ro
+      # ── Model Cache ──────────────────────────────────────────────────────────
+      - ${HF_CACHE:-./model_cache/huggingface}:/models/huggingface:rw
+      - ${MOE_CONFIGS_DIR:-./artifacts/moe-configs}:/models/moe-configs:rw
+      # The server runs as wise-edge (uid 1000): build.sh creates this folder as the host
+      # user, and it stays out of ~/.cache, whose parent Docker would create as root.
+      - ${VLLM_CACHE_DIR:-./model_cache/vllm}:/models/vllm-cache:rw
+      # ── Persistent Output ────────────────────────────────────────────────────
+      - ${TEST_LOGS_DIR:-./test_logs}:/wise-edge/weda-llm-base/test_logs:rw
+    working_dir: /wise-edge/weda-llm-base
+    tty: true
+    stdin_open: true
+    command:
+      # - sleep
+      # - infinity
+      - serve
+      # - --kv-cache-dtype=fp8
+      # - --attention-backend=flashinfer
+      # - --enable-chunked-prefill
+      # - --max-num-batched-tokens=8192
+      # - --enable-prefix-caching
+      # - '--compilation-config={"inductor_compile_config":{"freezing":false}}'
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,os,sys; sys.exit(0 if urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('LLM_PORT','9000')}/health\", timeout=5).status==200 else 1)"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+      start_period: 240s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "${LOG_MAX_SIZE:-20m}"
+        max-file: "${LOG_MAX_FILE:-3}"
