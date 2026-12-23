@@ -18,6 +18,63 @@ This repository provides full orchestration for serving edge intelligence — fr
 
 ---
 
+## 🧭 System Overview
+
+```mermaid
+flowchart LR
+    classDef mgmt    fill:#dae8fc,stroke:#6c8ebf,color:black
+    classDef domain  fill:#e1d5e7,stroke:#9673a6,color:black
+    classDef service fill:#d5e8d4,stroke:#82b366,color:black
+    classDef infra   fill:#ffffff,stroke:dimgray,color:black
+
+    Ext_Hub[("Hugging Face Hub")]:::infra
+    Ext_Reg[("Registry: weda-llm-base:1.1.0-thor")]:::infra
+    Client["OpenAI-compatible client"]:::mgmt
+
+    subgraph Host["Jetson AGX Thor host, JetPack 7.1"]
+        Op_Build["build.sh: preflight, pull, start, health wait"]:::mgmt
+        Op_Dl["scripts/download_models.py"]:::mgmt
+        Cfg_Env[".env: image, cache paths, port"]:::domain
+        Cfg_Llm["config/llm_config.yaml: profiles and serve args"]:::domain
+        Vol_Hf[("HF_CACHE: model weights")]:::infra
+        Vol_Vllm[("VLLM_CACHE_DIR: torch.compile cache")]:::infra
+        Vol_Moe[("artifacts/moe-configs: tuned MoE configs, tiktoken")]:::infra
+        Vol_Logs[("test_logs: wise-bench scorecards")]:::infra
+
+        subgraph Ctr["Container weda-edge-llm, nvidia runtime, host network"]
+            Svc_Entry["entrypoint.sh: Triton ptxas to CUDA 13"]:::service
+            Svc_Serve["scripts/serve.py: active profile to vllm serve args"]:::service
+            Svc_Vllm["vLLM 0.35 OpenAI server, port 9000"]:::service
+            Svc_Bench["wise-bench"]:::service
+        end
+
+        Hw_Gpu["Thor GPU sm_110a: NVFP4, MXFP4, BF16"]:::infra
+    end
+
+    Ext_Hub -->|download, online once| Op_Dl
+    Cfg_Llm --> Op_Dl
+    Op_Dl --> Vol_Hf
+    Ext_Reg -->|docker pull| Op_Build
+    Cfg_Env --> Op_Build
+    Op_Build -->|docker compose up| Svc_Entry
+    Op_Build -.->|polls /health| Svc_Vllm
+    Svc_Entry --> Svc_Serve
+    Cfg_Llm -->|mounted read-only| Svc_Serve
+    Svc_Serve --> Svc_Vllm
+    Vol_Hf -->|offline, HF_HUB_OFFLINE=1| Svc_Vllm
+    Vol_Moe --> Svc_Vllm
+    Svc_Vllm <-->|compiled graph| Vol_Vllm
+    Svc_Vllm --> Hw_Gpu
+    Client -->|/v1/chat/completions, /v1/models| Svc_Vllm
+    Svc_Bench -->|benchmark requests| Svc_Vllm
+    Svc_Bench --> Vol_Logs
+```
+
+Models are downloaded on the host once (step 1 below); the container itself never goes online. `build.sh`
+starts the container and waits for `/health`, and clients then talk to the vLLM server on port 9000.
+
+---
+
 ## 🏎️ Performance (Top 3 Benchmark Profiles)
 
 | Rank | Profile | Model | Arch | Quant | Conc | ISL/OSL | tok/s | TPOT (ms) |
